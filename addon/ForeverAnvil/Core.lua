@@ -127,6 +127,7 @@ function ns.LoadData()
   ns.crafts = nil
   ns.itemNames = nil
   ns.gearData = nil
+  ns.vendorSell = nil
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -287,22 +288,54 @@ end
 local QUALITY_HEX = { [0] = "9d9d9d", "ffffff", "1eff00", "0070dd", "a335ee", "ff8000", "e6cc80" }
 function ns.QualityHex(q) return QUALITY_HEX[q or 1] or "ffffff" end
 
--- what disenchanting one item is worth: worth after the AH cut, value, complete, table (or nil)
-function ns.Disenchant(itemID)
+-- what disenchanting one item is worth: worth after the AH cut, value, complete, table (or nil).
+-- items: price the materials on this house ({ [id] = { min, market, qty, listings } }) instead of yours.
+-- Gear on sale is looked up in the shipped data first, anything else in the game's; shippedOnly: not in the
+-- game's (the prices window asks about every item on a house, and the game would fetch the ones it hasn't loaded).
+function ns.Disenchant(itemID, items, shippedOnly)
   -- the game files mark some items "can't be disenchanted" though they fit the rules (e.g. Greater Magic Wand)
   ns.noDisenchant = ns.noDisenchant or M.DecodeSet(ns.data and ns.data.noDisenchant)
   if ns.noDisenchant[itemID] then return nil end
-  local _, _, quality, itemLevel, _, _, _, _, _, _, _, classID = ns.ItemInfo(itemID)
+  local quality, itemLevel, classID
+  local g = ns.data and ns.GearOnSale(itemID)
+  if g and g.quality and g.ilvl then
+    quality, itemLevel, classID = g.quality, g.ilvl, g.cls == "Weapon" and 2 or 4
+  elseif not shippedOnly then
+    local _
+    _, _, quality, itemLevel, _, _, _, _, _, _, _, classID = ns.ItemInfo(itemID)
+  end
   if not quality then return nil end
   local tbl = M.DisenchantTable(quality, classID, itemLevel)
   if not tbl then return nil end
-  local value, complete = M.DisenchantValue(tbl, ns.MatPrice)
+  local priceOf = ns.MatPrice
+  if items then
+    priceOf = function(id)
+      local p = items[id]
+      if p and p[4] >= M.MIN_MAT_LISTINGS then return p[2] end
+    end
+  end
+  local value, complete = M.DisenchantValue(tbl, priceOf)
   return math.floor(value * (1 - M.AH_CUT) + 0.5), value, complete, tbl
 end
 
-function ns.VendorSell(itemID)
+-- what a vendor pays for one: the shipped price of items on sale, else (unless shippedOnly) the game's
+function ns.VendorSell(itemID, shippedOnly)
+  if ns.data then
+    ns.vendorSell = ns.vendorSell or M.DecodePairs(ns.data.vendorSell)
+    local r = ns.vendorSell[itemID]
+    if r then return r[1] end
+  end
+  if shippedOnly then return nil end
   local sell = select(11, ns.ItemInfo(itemID))
   if sell and sell > 0 then return sell end
+end
+
+-- An item's flips at a unit price: profit per unit from selling it to a vendor, and from disenchanting it
+-- (materials priced on items' house, every one priced), each nil when it isn't a flip (M.FlipProfit)
+function ns.Flips(itemID, unit, items, shippedOnly)
+  local vendor = M.FlipProfit(unit, ns.VendorSell(itemID, shippedOnly))
+  local worth, _, complete = ns.Disenchant(itemID, items, shippedOnly)
+  return vendor, complete and M.FlipProfit(unit, worth) or nil
 end
 
 -- { req|nil, yellow, grey } for a recipe (by its spell, the modern window's recipe id), or nil

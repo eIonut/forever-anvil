@@ -7,8 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import fengari from "fengari";
 import { disenchantTable, disenchantValue } from "../src/lib/demath.js";
-import { craftProfit, aggregate } from "../src/lib/pricemath.js";
-import { encodeHouse, regionMedians, encodeSkill, encodeCrates, encodeItems, encodeGear, encodeCrafts } from "./addon-data.js";
+import { craftProfit, aggregate, computeFlips } from "../src/lib/pricemath.js";
+import { encodeHouse, regionMedians, encodeSkill, encodeCrates, encodeItems, encodeGear, encodeCrafts, encodeVendorSell } from "./addon-data.js";
 import { findUpgrades } from "../src/lib/upgrades.js";
 import { skillUpChance, planLeveling } from "../src/lib/levelmath.js";
 import { rankCrates } from "../src/lib/cratemath.js";
@@ -1540,6 +1540,184 @@ test("smoke: prices window searches, filters, sorts, switches house and acts on 
     "search AH while closed: open the auction house first, then press Search AH.",
     "click again closes details: false",
     "/fa prices wool: true, Wool Cloth, Esc closes: true",
+  ]);
+});
+
+// Flip columns in the prices window (2.9): what a vendor pays ships with the data, and each item's profit per
+// unit from buying its lowest listing to sell to a vendor or to disenchant follows the site's flip rules.
+test("vendor prices ship with the data, and flip profits follow the site's flip rules", () => {
+  const cache = {
+    25: ["Worn Shortsword", 7, 0, 35, "common", "Weapon"], 2589: ["Linen Cloth", 13.4, 0, 0, "common", "Trade Goods"],
+    8: ["Legends of the Gurubashi", 0, 0, 0, null, "Quest"], 9: ["No price", null, 0, 0], 10: [null, null, 0, 0],
+  };
+  const s = encodeVendorSell(cache, new Set([2589, 25, 8, 9, 10, 404]));
+  assert.equal(s, "25,7;2589,13;");
+  assert.equal(runLua(`local t = M.DecodePairs(S); return t[25][1] .. "," .. t[2589][1] .. "," .. tostring(t[8])`, { S: s }), "7,13,nil");
+  // M.FlipProfit against computeFlips (pricemath.js) for one listing at each unit price and vendor price
+  const cases = [];
+  for (const vendor of [1, 9, 10, 11, 15, 19, 20, 21, 100, 199, 200, 201, 250, 1000, 99999]) for (let d = -3; d <= 60; d += 1) {
+    const unit = Math.max(1, Math.round(vendor * 0.9) - 10 + d);
+    cases.push([unit, vendor]);
+  }
+  const lua_ = runLua(`
+    local out = {}
+    for u, v in CASES:gmatch("(%d+),(%d+);") do out[#out + 1] = tostring(M.FlipProfit(tonumber(u), tonumber(v))) end
+    return table.concat(out, ",")`, { CASES: cases.map(([u, v]) => `${u},${v};`).join("") });
+  const js = cases.map(([unit, vendor]) => {
+    const f = computeFlips([{ item: { id: 1 }, unit_price: unit, quantity: 1 }], () => vendor);
+    return f.length ? String(f[0][4] - f[0][3]) : "nil";
+  });
+  assert.equal(lua_, js.join(","));
+  assert.ok(js.some((x) => x !== "nil") && js.some((x) => x === "nil"));
+});
+
+test("prices window sorts by vendor and disenchant flips, items that aren't flips last both ways", () => {
+  let seed = 11;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const items = {}, names = {}, flips = {};
+  for (let i = 0; i < 60; i++) {
+    const id = 1000 + rnd(9000);
+    items[id] = [1 + rnd(900), 1 + rnd(900), 1 + rnd(30), rnd(6), null];
+    if (rnd(6)) names[id] = [`item ${rnd(20)} ${id}`, "wtao"[rnd(4)]];
+    flips[id] = [rnd(3) ? null : 1 + rnd(50), rnd(4) ? null : 1 + rnd(50)];
+  }
+  const byName = (a, b) => (a.name === b.name ? a.id - b.id : a.name == null ? 1 : b.name == null ? -1 : a.name < b.name ? -1 : 1);
+  const site = (sort, dir) => Object.keys(items).map((id) => ({ id: +id, name: names[id]?.[0] ?? null, v: flips[id][sort === "vendor" ? 0 : 1] }))
+    .sort((a, b) => {
+      if (a.v == null || b.v == null) return a.v == null && b.v == null ? byName(a, b) : a.v == null ? 1 : -1;
+      return a.v !== b.v ? (a.v < b.v ? -1 : 1) * dir : byName(a, b);
+    }).map((r) => r.id).join(",");
+  const out = runLua(`
+    local items, names = M.DecodeHouse(HOUSE), M.DecodeItems(NAMES)
+    local flips = {}
+    for id, v, d in FLIPS:gmatch("(%d+),(%d*),(%d*);") do flips[tonumber(id)] = { tonumber(v), tonumber(d) } end
+    local function f(id) return flips[id][1], flips[id][2] end
+    local res = {}
+    for _, c in ipairs({ { "vendor", -1 }, { "vendor", 1 }, { "de", -1 }, { "de", 1 } }) do
+      local ids = {}
+      for _, r in ipairs(M.PriceRows(items, names, { sort = c[1], dir = c[2], flips = f })) do ids[#ids + 1] = r.id end
+      res[#res + 1] = table.concat(ids, ",")
+    end
+    return table.concat(res, ";") .. ";" .. M.SORT_FIRST_DIR.vendor .. "," .. M.SORT_FIRST_DIR.de`, {
+    HOUSE: encodeHouse(items), NAMES: Object.entries(names).map(([id, [n, c]]) => `${id},1,${c},,,${n}\n`).join(""),
+    FLIPS: Object.entries(flips).map(([id, [v, d]]) => `${id},${v ?? ""},${d ?? ""};`).join(""),
+  });
+  assert.deepEqual(out.split(";"), [site("vendor", -1), site("vendor", 1), site("de", -1), site("de", 1), "-1,-1"]);
+});
+
+test("smoke: prices window shows vendor and disenchant flips and sorts by them", () => {
+  const src = (f) => fs.readFileSync(path.join(ADDON, f), "utf8");
+  // Copper Ore and Wool Cloth sell to a vendor for more than their lowest listing; Linen Cloth only by 1c;
+  // the bracers (uncommon, item level 18) disenchant into Strange Dust, Greater Magic Essence and a Small
+  // Glimmering Shard worth 3s 69c after the cut: 1s 69c more than the 2s listing
+  const horde = encodeHouse({
+    2770: [9, 10, 25, 5, 8], 2589: [12, 15, 400, 30, 120], 2592: [40, 45, 200, 20, 60], 15: [200, 300, 1, 1],
+    10940: [90, 100, 50, 5], 10939: [450, 500, 20, 5], 10978: [900, 1000, 10, 5],
+  });
+  const cache = {
+    2770: ["Copper Ore", 25, 0, 0, "common", "Trade Goods", 134566], 2589: ["Linen Cloth", 13, 0, 0, "common", "Trade Goods", 132889],
+    2592: ["Wool Cloth", 100, 0, 0, "common", "Trade Goods", 132911],
+    15: ["Test Bracers", 50, 0, 0, "uncommon", "Armor", 132600, null, "Leather", "WRIST", 13, 18],
+    10940: ["Strange Dust", 0, 0, 0, "common", "Trade Goods", 132857], 10939: ["Greater Magic Essence", 0, 0, 0, "uncommon", "Trade Goods", 132874],
+    10978: ["Small Glimmering Shard", 0, 0, 0, "uncommon", "Trade Goods", 132885],
+  };
+  const ids = new Set(Object.keys(cache).map(Number));
+  const out = runLua(`
+    local noop = function() end
+    local function region()
+      local r = setmetatable({}, { __index = function(_, k) if k:match("^%u") then return noop end end })
+      function r:SetText(s) self.text = s end
+      function r:SetShown(on) self.shown = on end
+      function r:SetTexture(t) self.texture = t end
+      return r
+    end
+    local function frame(kind, name, parent)
+      local fr = setmetatable({ kind = kind, parent = parent }, { __index = function(_, k)
+        if k:match("^%u") and k ~= "TitleText" and not k:match("^On") then return noop end
+      end })
+      function fr:SetScript(k, fn) rawset(self, k, fn) end
+      function fr:GetFrameLevel() return 1 end
+      function fr:CreateFontString() return region() end
+      function fr:CreateTexture() return region() end
+      function fr:Show() if self:IsShown() then return end; self.shown = true; if self.OnShow then self.OnShow(self) end end
+      function fr:Hide() self.shown = false end
+      function fr:IsShown() return rawget(self, "shown") ~= false end
+      function fr:SetShown(on) if on then self:Show() else self:Hide() end end
+      function fr:SetText(s) self.value = s; if self.OnTextChanged then self.OnTextChanged(self) end end
+      function fr:GetText() return self.value or "" end
+      function fr:Click(button) self.OnClick(self, button or "LeftButton") end
+      if name then _G[name] = fr end
+      return fr
+    end
+    CreateFrame = frame
+    UIParent, UISpecialFrames, ChatFontNormal = frame(), {}, {}
+    tinsert = table.insert
+    local tip = {}
+    GameTooltip = frame()
+    function GameTooltip:AddLine(s) tip[#tip + 1] = s end
+    DEFAULT_CHAT_FRAME = { AddMessage = noop }
+    SlashCmdList = {}
+    hooksecurefunc = function() end
+    GetCurrentRegion = function() return 3 end
+    GetRealmName = function() return "Forever PvP" end
+    UnitFactionGroup = function() return "Horde" end
+    C_AddOns = { IsAddOnLoaded = function() return false end, LoadAddOn = function() end }
+    time = os.time
+    -- the game has loaded none of these items; count what the flip columns ask it
+    local asked = 0
+    C_Item = { GetItemInfo = function() asked = asked + 1 end, GetItemCount = function() return 0 end }
+    ForeverAnvilData = { EU = { region = "eu", updated = os.time() - 600,
+      rulesets = { { name = "PvP", group = "A", likely = false, alliance = 110, horde = 113, neutral = 116 } },
+      houses = { [113] = { group = "A", faction = "horde", data = HORDE } },
+      regionMedian = "", vendorBuy = "", noDisenchant = "", skill = "", crates = "", items = ITEMS, gear = GEAR, vendorSell = VSELL } }
+    for _, f in ipairs({ "Core.lua", "Lists.lua", "Prices.lua" }) do assert(load(_G[f], "=" .. f))("ForeverAnvil", ns) end
+    ns.frame.OnEvent(ns.frame, "ADDON_LOADED", "ForeverAnvil")
+    ns.frame.OnEvent(ns.frame, "PLAYER_LOGIN")
+    local out = {}
+    local P
+    local function lines()
+      local t = {}
+      for _, b in ipairs(P.rows) do
+        if b.shown ~= false and b.itemID then
+          t[#t + 1] = (b.name.text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) .. " " .. b.vendor.text:gsub("|cff777777%-|r", "-") .. " " .. b.de.text:gsub("|cff777777%-|r", "-")
+        end
+      end
+      return table.concat(t, ", ")
+    end
+    local before = asked
+    SlashCmdList.FOREVERANVIL("prices")
+    P = ForeverAnvilPrices
+    P.heads[6]:Click() -- Vendor +
+    out[#out + 1] = "vendor: " .. lines() .. " | " .. P.status.text:match("items(.-)  ")
+    P.heads[6]:Click()
+    out[#out + 1] = "vendor, smallest first: " .. lines()
+    P.heads[7]:Click() -- DE +
+    out[#out + 1] = "de: " .. lines() .. " | " .. P.status.text:match("items(.-)  ")
+    P.heads[1]:Click()
+    out[#out + 1] = "by name, no count: " .. tostring(P.status.text:find("flips") ~= nil)
+    -- only for the names and icons of the 7 lines drawn, 5 times (opening, 4 sorts); never for the flips
+    out[#out + 1] = "game asked while open: " .. (asked - before)
+    P.heads[6].OnEnter(P.heads[6])
+    out[#out + 1] = "hover: " .. table.concat(tip, " / ")
+    -- tooltips and bags still ask the game about items the data doesn't have
+    asked = 0
+    ns.Flips(99999, 10, nil, true)
+    local shipped = asked
+    ns.Flips(99999, 10)
+    out[#out + 1] = "unknown item: shipped only " .. shipped .. ", else " .. tostring(asked > 0)
+    return table.concat(out, "\\n")`, {
+    HORDE: horde, ITEMS: encodeItems(cache, ids), GEAR: encodeGear(cache, ids), VSELL: encodeVendorSell(cache, ids),
+    "Core.lua": src("Core.lua"), "Lists.lua": src("Lists.lua"), "Prices.lua": src("Prices.lua"),
+  });
+  const V = (m) => `|cff33dd55+|r${m}`, D = (m) => `|cffbb8cff+|r${m}`;
+  assert.deepEqual(coinLetters(out).split("\n"), [
+    `vendor: Wool Cloth ${V("60c")} -, Copper Ore ${V("16c")} -, Greater Magic Essence - -, Linen Cloth - -, Small Glimmering Shard - -, Strange Dust - -, Test Bracers - ${D("1s 69c")} |  · vendor flips: 2`,
+    `vendor, smallest first: Copper Ore ${V("16c")} -, Wool Cloth ${V("60c")} -, Greater Magic Essence - -, Linen Cloth - -, Small Glimmering Shard - -, Strange Dust - -, Test Bracers - ${D("1s 69c")}`,
+    `de: Test Bracers - ${D("1s 69c")}, Copper Ore ${V("16c")} -, Greater Magic Essence - -, Linen Cloth - -, Small Glimmering Shard - -, Strange Dust - -, Wool Cloth ${V("60c")} - |  · disenchant flips: 1`,
+    "by name, no count: false",
+    "game asked while open: 35",
+    "hover: Profit per item from buying the lowest listing and selling it to a vendor. / Only flips that earn at least 10c and 5% per item. Click to sort, biggest profit first.",
+    "unknown item: shipped only 0, else true",
   ]);
 });
 

@@ -9,7 +9,8 @@
 // [min, market, units listed, listings, sold per day] of each item, one median market per item across the
 // region's houses, and the vendor buy price of crafting reagents (used when a reagent isn't on the AH).
 // Since version 2 also: each recipe's skill levels (leveling helper), the Waylaid crates (crate tooltips), what
-// each crafted item takes (crafting cost on tooltips, 2.8), and
+// each crafted item takes (crafting cost on tooltips, 2.8), what a vendor pays for the items on sale (flip
+// columns in the prices window, 2.9), and
 // the names, quality, category and icon of the items on sale (the in-game prices window searches by name,
 // and the game only knows the names of items it has loaded).
 //
@@ -139,6 +140,19 @@ export function encodeGear(cache, ids) {
   return s;
 }
 
+/**
+ * What a vendor pays for each item on sale, for the vendor flip column in the prices window (2.9): "id,copper;"
+ * sorted by id, items a vendor won't buy left out. The game knows it too, but only for items it has loaded.
+ */
+export function encodeVendorSell(cache, ids) {
+  let s = "";
+  for (const id of [...ids].sort((a, b) => a - b)) {
+    const e = cache[id];
+    if (e && e[1] > 0) s += `${id},${Math.round(e[1])};`;
+  }
+  return s;
+}
+
 // JSON quoting is valid Lua for these strings: digits, punctuation and names (quotes and backslashes escaped,
 // newlines written as \n). JSON writes \u escapes, which Lua 5.1 lacks, only for control characters: names have none.
 const luaStr = (s) => JSON.stringify(s);
@@ -215,6 +229,8 @@ export function buildRegion(region, inDir) {
     `  items = ${luaStr(encodeItems(cache, onSale))},`,
     // subclass, slot and item level of the gear on sale, for the upgrade finder (version 2.2)
     `  gear = ${luaStr(encodeGear(cache, onSale))},`,
+    // what a vendor pays for the items on sale, for the flip columns in the prices window (version 2.9)
+    `  vendorSell = ${luaStr(encodeVendorSell(cache, onSale))},`,
     "}",
     ""
   ];

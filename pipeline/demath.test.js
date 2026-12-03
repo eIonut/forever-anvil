@@ -25,7 +25,7 @@ test("the lowest and special brackets", () => {
   assert.deepEqual(disenchantTable("uncommon", "Armor", 10).drops.map((d) => d.chance), [0.8, 0.2]); // no shard
   assert.equal(disenchantTable("uncommon", "Armor", 23).drops[2].chance, 0.1); // 21–25: 10% shard
   assert.deepEqual(disenchantTable("rare", "Armor", 58).drops.map((d) => d.id), [MATS.largeBrilliant, MATS.nexus]);
-  assert.deepEqual(disenchantTable("epic", "Weapon", 70).drops, [{ id: MATS.nexus, chance: 1, min: 1, max: 2 }]);
+  assert.deepEqual(disenchantTable("epic", "Weapon", 70).drops, [{ id: MATS.nexus, chance: 1, min: 1, max: 1 }]);
   assert.equal(disenchantTable("epic", "Armor", 30), null); // no epic bracket below 40
 });
 

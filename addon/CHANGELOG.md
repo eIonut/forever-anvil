@@ -1,3 +1,8 @@
+## 2.9
+
+- **Sort the prices window by flips**: two new columns in `/fa prices`. **Vendor +** is the profit per item from buying the cheapest listing and selling it to a vendor. **DE +** is the profit from buying it and disenchanting it, with the materials sold at market price after the auction house cut. Click either heading to put the biggest flips at the top; the line at the bottom counts how many there are. Only flips worth at least 10c and 5% count, the same rule as the `Vendor +` and `DE +` tags in the auction house. Works for every item on the house, including ones your game hasn't loaded yet, and for the other faction's and the neutral house too.
+- Epic gear of item level 61 and up now counts as disenchanting into one Nexus Crystal instead of one or two, as players report for the new level 61 epics. Items like Ironfeather Leggings and Warbear Helm no longer show as disenchant flips they aren't.
+
 ## 2.8
 
 - **Crafting cost on tooltips**: every item a profession makes shows what its reagents cost on your auction house (at the vendor's price for reagents a vendor sells), by its cheapest recipe, and the profit if you sell it there after the 5% cut. You don't need to know the recipe or open the profession window. Items made in stacks show the cost of one. A ~ in front means a reagent has no price, so the real cost is higher. Turn it off under Tooltips in the settings.
