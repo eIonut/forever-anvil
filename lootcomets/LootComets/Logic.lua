@@ -20,37 +20,82 @@ local function before(a, b)
   return a.slot < b.slot
 end
 
--- What you gained between two looks: a list of { id, gained, bag, slot, new }, in bag order.
--- Only items whose total went up count, so moving or splitting stacks inside your bags is never a gain.
--- bag and slot are where most of it landed; new is true when you had none of that item before.
-function C.Gains(old, now)
+-- whether an item can't stack (max stack 1): a second copy is its own item, not more of a stack.
+-- Slots carry max (the item's max stack size) when the game told us; unknown counts as stackable.
+local function unstackable(look, id)
+  for _, s in pairs(look.slots) do
+    if s.id == id and s.max then return s.max == 1 end
+  end
+  return false
+end
+
+-- the slots holding this item in look that held something else (or nothing) in other, in bag order
+local function freshSlots(other, look, id)
+  local fresh = {}
+  for key, s in pairs(look.slots) do
+    local o = other.slots[key]
+    if s.id == id and not (o and o.id == id) then fresh[#fresh + 1] = s end
+  end
+  table.sort(fresh, before)
+  return fresh
+end
+
+-- What went up from look a to look b: a list of { id, gained, bag, slot, new }, in bag order, with bag and slot
+-- in b. Only items whose total went up count, so moving or splitting stacks is never a change.
+local function increases(a, b)
   local gains = {}
-  for id, total in pairs(now.totals) do
-    local had = old.totals[id] or 0
+  for id, total in pairs(b.totals) do
+    local had = a.totals[id] or 0
     if total > had then
       local gained = total - had
-      -- the slot that grew by exactly what you gained, else the one that grew most (a stack moved meanwhile)
-      local best, bestScore
-      for key, s in pairs(now.slots) do
-        if s.id == id then
-          local o = old.slots[key]
-          local up = s.count - ((o and o.id == id) and o.count or 0)
-          local score = (up == gained) and math.huge or up
-          if up > 0 and (not best or score > bestScore or (score == bestScore and before(s, best))) then
-            best, bestScore = s, score
+      local copies = unstackable(b, id) and freshSlots(a, b, id) or {}
+      if #copies > 0 then
+        -- can't stack: each copy is its own item in its own slot, with a full comet
+        for i = 1, math.min(gained, #copies) do
+          gains[#gains + 1] = { id = id, gained = 1, bag = copies[i].bag, slot = copies[i].slot, new = true }
+        end
+      else
+        -- the slot that grew by exactly what you gained, else the one that grew most (a stack moved meanwhile)
+        local best, bestScore
+        for key, s in pairs(b.slots) do
+          if s.id == id then
+            local o = a.slots[key]
+            local up = s.count - ((o and o.id == id) and o.count or 0)
+            local score = (up == gained) and math.huge or up
+            if up > 0 and (not best or score > bestScore or (score == bestScore and before(s, best))) then
+              best, bestScore = s, score
+            end
           end
         end
-      end
-      if not best then -- landed by moving another stack around: the first slot holding it
-        for _, s in pairs(now.slots) do
-          if s.id == id and (not best or before(s, best)) then best = s end
+        if not best then -- landed by moving another stack around: the first slot holding it
+          for _, s in pairs(b.slots) do
+            if s.id == id and (not best or before(s, best)) then best = s end
+          end
         end
+        gains[#gains + 1] = { id = id, gained = gained, bag = best.bag, slot = best.slot, new = had == 0 }
       end
-      gains[#gains + 1] = { id = id, gained = gained, bag = best.bag, slot = best.slot, new = had == 0 }
     end
   end
   table.sort(gains, before)
   return gains
+end
+
+-- What you gained between two looks: a list of { id, gained, bag, slot, new }, in bag order.
+-- Only items whose total went up count, so moving or splitting stacks inside your bags is never a gain.
+-- bag and slot are where most of it landed; new is true when you had none of that item before, and for every
+-- copy of an item that can't stack (a second copy of the same sword is a new sword, in its own slot).
+function C.Gains(old, now)
+  return increases(old, now)
+end
+
+-- What left your bags between two looks (sold to a vendor): a list of { id, lost, bag, slot }, in bag order,
+-- bag and slot being where it was in old. The same rules as gains, run backwards.
+function C.Losses(old, now)
+  local out = {}
+  for _, g in ipairs(increases(now, old)) do
+    out[#out + 1] = { id = g.id, lost = g.gained, bag = g.bag, slot = g.slot }
+  end
+  return out
 end
 
 -- Gains without the item you just moved by hand. Splitting a stack takes the split-off part out of the bag
@@ -192,9 +237,16 @@ function C.MoneyText(copper)
   return table.concat(parts, " ")
 end
 
--- Whether an item of this quality gets a comet. quality nil (not known yet) counts as common.
-function C.Flies(quality, db)
-  quality = quality or 1
-  if quality == 0 then return db.grey and true or false end
-  return true
+-- Whether an item gets a comet under the "comets for" setting (db.minQuality: 0 all, 1 white and up, 2 green
+-- and up, 3 blue and up); below it, the slot only flashes. quality nil (not known yet) counts as common.
+-- Quest items always fly while quest comets are on: they're what you're out collecting.
+function C.Flies(quality, db, quest)
+  if quest and db.quest then return true end
+  return (quality or 1) >= (db.minQuality or 0)
+end
+
+-- Settings saved by an older version, brought up to date: the "grey items too" switch became "comets for".
+function C.Migrate(db)
+  if db.minQuality == nil and db.grey == false then db.minQuality = 1 end
+  db.grey = nil
 end

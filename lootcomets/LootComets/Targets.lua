@@ -274,12 +274,77 @@ function ns.OnLootClosed()
   loot.at = GetTime() -- items can reach the bags a moment after the window closes
 end
 
+-- The first item still in the open loot window (the one that didn't fit when your bags are full):
+-- its item ID, icon and quality, or nil when no loot window is open.
+function ns.LootLeft()
+  if not (GetNumLootItems and GetLootSlotLink and GetLootSlotInfo) then return end
+  for slot = 1, GetNumLootItems() do
+    local id = itemID(GetLootSlotLink(slot))
+    if id then
+      local icon, _, _, _, quality = GetLootSlotInfo(slot)
+      return id, icon, quality
+    end
+  end
+end
+
+-- Group loot: an item you win on a roll reaches your bags after every roll is in, with no loot window open.
+-- Where each roll window was is remembered by item, so the comet starts where you clicked Need or Greed.
+local rolls = {}
+local ROLL_FRAMES = { "GroupLootFrame", "ElvUI_LootRollFrame" } -- the game's, ElvUI's
+
+local function rollFrame(rollID)
+  for i = 1, 8 do
+    for _, name in ipairs(ROLL_FRAMES) do
+      local f = _G[name .. i]
+      if type(f) == "table" and f.rollID == rollID and onScreen(f) then return f end
+    end
+  end
+  local box = _G.GroupLootContainer -- newer clients keep their roll windows in a container
+  if box and type(box.rollFrames) == "table" then
+    for _, f in pairs(box.rollFrames) do
+      if type(f) == "table" and f.rollID == rollID and onScreen(f) then return f end
+    end
+  end
+end
+
+-- START_LOOT_ROLL: remember where this roll's window is, once it has been placed
+function ns.OnLootRoll(rollID)
+  local id = itemID(GetLootRollItemLink and GetLootRollItemLink(rollID))
+  if not id then return end
+  local function remember()
+    local f = rollFrame(rollID)
+    local x, y = centre(f)
+    if x then rolls[id] = { x = x, y = y, at = GetTime() } end
+    -- for /comets debug: did we find this roll's window?
+    ns.lastRoll = { link = GetLootRollItemLink(rollID),
+      found = x and ((f.GetName and f:GetName()) or "a roll window") or "no roll window found" }
+    return x
+  end
+  if not remember() then C_Timer.After(0.2, function() pcall(remember) end) end
+end
+
 -- windows you get items from, checked in this order
 local SOURCES = { "MerchantFrame", "QuestFrame", "OpenMailFrame", "MailFrame", "TradeFrame", "ProfessionsFrame",
-  "TradeSkillFrame" }
+  "TradeSkillFrame", "AuctionHouseFrame", "AuctionFrame" }
+
+-- Where a sold item flies to: the merchant's portrait, else the merchant window, else where it usually is.
+function ns.SellTarget()
+  local m = _G.MerchantFrame
+  local portrait = _G.MerchantFramePortrait or (m and (m.portrait or (m.PortraitContainer and m.PortraitContainer.portrait)))
+  local x, y = centre(onScreen(portrait) and portrait or nil)
+  if x then return x, y, "merchant portrait" end
+  x, y = centre(onScreen(m) and m or nil)
+  if x then return x, y, "merchant window" end
+  return 200, UIParent:GetHeight() - 220, "merchant spot"
+end
 
 -- Where a comet for this item starts: x, y and a name for /comets debug.
 function ns.Launch(id)
+  local roll = rolls[id]
+  if roll then
+    rolls[id] = nil
+    if GetTime() - roll.at < 300 then return roll.x, roll.y, "roll window" end
+  end
   if GetTime() - loot.at < 2.5 then
     local row = loot.rows[id]
     if row then return row.x, row.y, "loot window" end
