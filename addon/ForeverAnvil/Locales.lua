@@ -400,6 +400,12 @@ ns.AddLocale({ "deDE" }, {
   ["This character, since midnight. Gold mailed between your characters counts too."] = "Dieser Charakter, seit Mitternacht. Gold, das du zwischen deinen Charakteren verschickst, zählt auch.",
   ["today on this character: earned %s, spent %s, net %s."] = "heute auf diesem Charakter: verdient %s, ausgegeben %s, netto %s.",
   ["|cffffffff/fa gold|r shows the gold this character earned and spent today."] = "|cffffffff/fa gold|r zeigt das Gold, das dieser Charakter heute verdient und ausgegeben hat.",
+  -- 2.9: flip columns in the prices window
+  ["Profit per item from buying the lowest listing and selling it to a vendor."] = "Gewinn pro Gegenstand, wenn du das günstigste Angebot kaufst und an einen Händler verkaufst.",
+  ["Profit per item from buying the lowest listing and disenchanting it, the materials sold at market price after the auction house cut."] = "Gewinn pro Gegenstand, wenn du das günstigste Angebot kaufst und entzauberst, die Materialien zum Marktpreis nach der Auktionshausgebühr verkauft.",
+  ["Only flips that earn at least 10c and 5% per item. Click to sort, biggest profit first."] = "Nur Flips mit mindestens 10c und 5 % Gewinn pro Gegenstand. Klicken zum Sortieren, größter Gewinn zuerst.",
+  ["vendor flips: %s"] = "Händler-Flips: %s",
+  ["disenchant flips: %s"] = "Entzauberungs-Flips: %s",
 })
 
 ns.AddLocale({ "frFR" }, {
@@ -798,6 +804,12 @@ ns.AddLocale({ "frFR" }, {
   ["This character, since midnight. Gold mailed between your characters counts too."] = "Ce personnage, depuis minuit. L'or envoyé par courrier entre vos personnages compte aussi.",
   ["today on this character: earned %s, spent %s, net %s."] = "aujourd'hui sur ce personnage : gagné %s, dépensé %s, net %s.",
   ["|cffffffff/fa gold|r shows the gold this character earned and spent today."] = "|cffffffff/fa gold|r affiche l'or gagné et dépensé aujourd'hui par ce personnage.",
+  -- 2.9: flip columns in the prices window
+  ["Profit per item from buying the lowest listing and selling it to a vendor."] = "Bénéfice par objet en achetant l'annonce la moins chère et en la revendant à un marchand.",
+  ["Profit per item from buying the lowest listing and disenchanting it, the materials sold at market price after the auction house cut."] = "Bénéfice par objet en achetant l'annonce la moins chère et en la désenchantant, les composants vendus au prix du marché après la commission de l'hôtel des ventes.",
+  ["Only flips that earn at least 10c and 5% per item. Click to sort, biggest profit first."] = "Seulement les reventes qui rapportent au moins 10c et 5 % par objet. Cliquez pour trier, le plus gros bénéfice en premier.",
+  ["vendor flips: %s"] = "reventes au marchand : %s",
+  ["disenchant flips: %s"] = "reventes à désenchanter : %s",
 })
 
 ns.AddLocale({ "esES", "esMX" }, {
@@ -1196,6 +1208,12 @@ ns.AddLocale({ "esES", "esMX" }, {
   ["This character, since midnight. Gold mailed between your characters counts too."] = "Este personaje, desde medianoche. El oro enviado por correo entre tus personajes también cuenta.",
   ["today on this character: earned %s, spent %s, net %s."] = "hoy en este personaje: ganado %s, gastado %s, neto %s.",
   ["|cffffffff/fa gold|r shows the gold this character earned and spent today."] = "|cffffffff/fa gold|r muestra el oro que este personaje ha ganado y gastado hoy.",
+  -- 2.9: flip columns in the prices window
+  ["Profit per item from buying the lowest listing and selling it to a vendor."] = "Ganancia por objeto al comprar el anuncio más barato y vendérselo a un vendedor.",
+  ["Profit per item from buying the lowest listing and disenchanting it, the materials sold at market price after the auction house cut."] = "Ganancia por objeto al comprar el anuncio más barato y desencantarlo, con los materiales vendidos a precio de mercado tras la comisión de la casa de subastas.",
+  ["Only flips that earn at least 10c and 5% per item. Click to sort, biggest profit first."] = "Solo reventas que dejan al menos 10c y un 5 % por objeto. Haz clic para ordenar, la mayor ganancia primero.",
+  ["vendor flips: %s"] = "reventas a vendedor: %s",
+  ["disenchant flips: %s"] = "reventas para desencantar: %s",
 })
 
 ns.ApplyLocale()

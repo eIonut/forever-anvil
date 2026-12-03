@@ -120,7 +120,7 @@ local BLUE = {
 -- { minItemLevel, maxItemLevel, mat, min, max }
 local EPIC = {
   { 40, 45, D.smallRadiant, 2, 4 }, { 46, 50, D.largeRadiant, 2, 4 }, { 51, 55, D.smallBrilliant, 2, 4 },
-  { 56, 60, D.nexus, 1, 1 }, { 61, 99, D.nexus, 1, 2 },
+  { 56, 60, D.nexus, 1, 1 }, { 61, 99, D.nexus, 1, 1 }, -- 61+: one, as players report for Forever (demath.js)
 }
 
 local function drop(id, chance, mn, mx) return { id = id, chance = chance, min = mn, max = mx } end
@@ -179,6 +179,12 @@ M.MIN_PROFIT, M.MIN_PCT, M.MIN_MAT_LISTINGS = 10, 0.05, 3
 
 function M.Pays(unit, worth)
   return unit and worth and unit <= worth - max(M.MIN_PROFIT, worth * M.MIN_PCT)
+end
+
+-- the profit per unit of buying at unit and selling for worth, when that's a flip by the rules above; else nil
+function M.FlipProfit(unit, worth)
+  if unit and unit > 0 and M.Pays(unit, worth) then return worth - unit end
+  return nil
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -479,11 +485,13 @@ M.CATEGORIES = {
 M.THIN = 3 -- fewer listings than this is a thin market: "Biggest market" puts it last, however much gold it asks
 
 -- sorts that start biggest first; names start A to Z
-M.SORT_FIRST_DIR = { value = -1, name = 1, market = -1, min = -1, qty = -1, sold = -1 }
+M.SORT_FIRST_DIR = { value = -1, name = 1, market = -1, min = -1, qty = -1, sold = -1, vendor = -1, de = -1 }
 
 local function sortValue(r, key)
   local p = r.p
   if key == "name" then return r.lower end
+  if key == "vendor" then return r.vendor end -- flips (2.9): profit per unit at the lowest price, nil when not one
+  if key == "de" then return r.de end
   if key == "market" then return p[2] end
   if key == "min" then return p[1] end
   if key == "qty" then return p[3] end
@@ -495,8 +503,10 @@ end
 -- items: one house's decoded prices; names: M.DecodeItems' table; nameOf(id): a name for items the data lacks
 -- (the game's, when it has loaded the item). o: { term = lower-case search text, cat = category letter or "",
 -- sort = a M.SORT_FIRST_DIR key, dir = 1 | -1, gameFirst = true to show the game's name when it has one (a
--- client in another language: the shipped names are English, and the search matches either) }.
--- Returns rows { id, p (the prices), name, lower, info }, sorted.
+-- client in another language: the shipped names are English, and the search matches either),
+-- flips = function(id, p) → vendor profit, disenchant profit per unit at the lowest price (each nil when it
+-- isn't a flip), for the flip columns; items that aren't flips sort last either way }.
+-- Returns rows { id, p (the prices), name, lower, info, vendor, de }, sorted.
 function M.PriceRows(items, names, o, nameOf)
   o = o or {}
   local term, cat = o.term or "", o.cat or ""
@@ -512,7 +522,11 @@ function M.PriceRows(items, names, o, nameOf)
       ok = (lower and lower:find(term, 1, true) ~= nil) or tostring(id) == term
         or (english ~= nil and english ~= name and english:lower():find(term, 1, true) ~= nil)
     end
-    if ok then out[#out + 1] = { id = id, p = p, name = name, lower = lower, info = info } end
+    if ok then
+      local r = { id = id, p = p, name = name, lower = lower, info = info }
+      if o.flips then r.vendor, r.de = o.flips(id, p) end
+      out[#out + 1] = r
+    end
   end
   local function byName(a, b)
     if a.lower ~= b.lower then

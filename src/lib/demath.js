@@ -45,10 +45,13 @@ const BLUE = [
   [25, M.smallGlimmering, 25], [30, M.largeGlimmering, 50], [35, M.smallGlowing, 75], [40, M.largeGlowing, 100],
   [45, M.smallRadiant, 125], [50, M.largeRadiant, 150], [55, M.smallBrilliant, 175], [99, M.largeBrilliant, 200],
 ];
-// Purple (epic): [minItemLevel, maxItemLevel, mat, qty]
+// Purple (epic): [minItemLevel, maxItemLevel, mat, qty]. Item level 61 and up: one Nexus Crystal, not Classic
+// Era's 1–2. Players report 1 for WoW: Forever's new level 61 epics (Ironfeather Leggings, Warbear Helm), which
+// 1–2 made look like 24g flips that nobody bought (2026-12-03). Counting low misses a flip at worst; counting
+// high has players pay more than an item is worth.
 const EPIC = [
   [40, 45, M.smallRadiant, [2, 4]], [46, 50, M.largeRadiant, [2, 4]], [51, 55, M.smallBrilliant, [2, 4]],
-  [56, 60, M.nexus, [1, 1]], [61, 99, M.nexus, [1, 2]],
+  [56, 60, M.nexus, [1, 1]], [61, 99, M.nexus, [1, 1]],
 ];
 
 /**

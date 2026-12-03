@@ -1,6 +1,7 @@
 -- Prices window (version 2): the site's /prices page in game. Every item on an auction house of your ruleset
 -- (yours, the other faction's or the neutral one), searched by name, filtered by category and sorted by any
--- column. Click a line for its details, where you can watch it, add it to your shopping list or search the
+-- column, flips included (2.9: profit per item from buying the lowest listing to sell to a vendor or to
+-- disenchant). Click a line for its details, where you can watch it, add it to your shopping list or search the
 -- auction house for it. /fa prices [search], or the minimap menu.
 local _, ns = ...
 local M = ns.Math
@@ -9,18 +10,20 @@ local L = ns.L
 local LOCALIZED = not (ns.LOCALE == "enUS" or ns.LOCALE == "enGB")
 
 local ROWS, ROW_H = 18, 18
-local LIST_X, LIST_W = 140, 470
+local LIST_X, LIST_W = 140, 618
 local win
 local state = { term = "", cat = "", sort = "value", dir = -1, side = nil, offset = 0, selected = nil }
 local all, rows, counts = {}, {}, {} -- every match of the search, the ones in the category, items per category
 
--- column: sort key, heading, x, width
+-- column: sort key, heading, x, width, explanation on hover
 local COLS = {
   { "name", L["Item"], 0, 200 },
   { "market", L["Market"], 204, 72 },
   { "min", L["Lowest"], 280, 72 },
   { "qty", L["Listed"], 356, 50 },
   { "sold", L["Sold/day"], 410, 58 },
+  { "vendor", L["Vendor +"], 474, 70, L["Profit per item from buying the lowest listing and selling it to a vendor."] },
+  { "de", L["DE +"], 548, 70, L["Profit per item from buying the lowest listing and disenchanting it, the materials sold at market price after the auction house cut."] },
 }
 
 local function thousands(n)
@@ -48,6 +51,26 @@ local function cachedName(id)
 end
 
 local function priceText(c) return c and M.CoinMoney(c) or "|cff777777-|r" end
+local function flipText(c, hex) return c and ("|cff" .. hex .. "+|r" .. M.CoinMoney(c)) or "|cff777777-|r" end
+
+-- Flips per house, worked out once per item while the window is open (search and sorting ask again and
+-- again): keyed by the house's items table, so a new scan of the house starts afresh. Emptied on opening,
+-- since a scan may have changed the prices. Only the shipped data counts here: asking the game about every
+-- item on a house would make it fetch thousands of items from the server.
+local flipCache = setmetatable({}, { __mode = "k" })
+local function flipsOn(items)
+  local c = flipCache[items]
+  if not c then c = {}; flipCache[items] = c end
+  return function(id, p)
+    local e = c[id]
+    if not e then
+      local v, d = ns.Flips(id, p[1], items, true)
+      e = { v or false, d or false }
+      c[id] = e
+    end
+    return e[1] or nil, e[2] or nil
+  end
+end
 
 local function refreshDetail()
   local d = win.detail
@@ -71,7 +94,7 @@ local function refreshDetail()
   if med then bits[#bits + 1] = L["Region"] .. " " .. priceText(med) .. " (" .. L["%d houses"]:format(n) .. ")" end
   local sell = ns.VendorSell(id)
   if sell then bits[#bits + 1] = L["Vendor"] .. " " .. priceText(sell) end
-  local de = ns.Disenchant(id)
+  local de = ns.Disenchant(id, houseId and ns.HouseItems(houseId))
   if de then bits[#bits + 1] = L["Disenchant"] .. " ~" .. priceText(de) end
   d.line2:SetText("|cffbbbbbb" .. table.concat(bits, " · ") .. "|r")
   d.watch:SetText(ns.db.watch[id] and L["Unwatch"] or L["Watch"])
@@ -93,6 +116,8 @@ local function draw()
       b.min:SetText(priceText(p[1]))
       b.qty:SetText(thousands(p[3] or 0))
       b.sold:SetText(p[5] and tostring(p[5]) or "|cff777777-|r")
+      b.vendor:SetText(flipText(e.vendor, "33dd55"))
+      b.de:SetText(flipText(e.de, "bb8cff"))
       b.selected:SetShown(e.id == state.selected)
       b:Show()
     else
@@ -110,7 +135,13 @@ local function draw()
   elseif #rows == 0 then
     win.status:SetText("|cff999999" .. (state.term ~= "" and L["Nothing matches \"%s\"."]:format(state.term) or L["No items."]) .. "|r")
   else
-    win.status:SetText(L["Showing %d–%d of %s items"]:format(state.offset + 1, math.min(#rows, state.offset + ROWS), thousands(#rows))
+    local flips = ""
+    if state.sort == "vendor" or state.sort == "de" then
+      local n = 0
+      for _, e in ipairs(rows) do if e[state.sort] then n = n + 1 end end
+      flips = " · " .. (state.sort == "vendor" and L["vendor flips: %s"] or L["disenchant flips: %s"]):format(thousands(n))
+    end
+    win.status:SetText(L["Showing %d–%d of %s items"]:format(state.offset + 1, math.min(#rows, state.offset + ROWS), thousands(#rows)) .. flips
       .. ("  |cff999999%s %s · %s|r"):format(r.name, L[side], L["prices %s"]:format(M.Age(ns.DataAge()))))
   end
   for _, c in ipairs(win.cats) do
@@ -157,7 +188,9 @@ end
 -- recomputes the list (search, house or sort changed); the category only narrows it
 local function refresh(keepOffset)
   local houseId = shownHouse()
-  all = houseId and M.PriceRows(ns.HouseItems(houseId), ns.ItemNames(), { term = state.term, sort = state.sort, dir = state.dir, gameFirst = LOCALIZED }, cachedName) or {}
+  local items = houseId and ns.HouseItems(houseId)
+  all = items and M.PriceRows(items, ns.ItemNames(), { term = state.term, sort = state.sort, dir = state.dir, gameFirst = LOCALIZED,
+    flips = flipsOn(items) }, cachedName) or {}
   counts = { [""] = #all }
   rows = {}
   for _, e in ipairs(all) do
@@ -185,7 +218,7 @@ end
 
 local function build()
   local fr = CreateFrame("Frame", "ForeverAnvilPrices", UIParent, "BasicFrameTemplateWithInset")
-  fr:SetSize(640, 500)
+  fr:SetSize(788, 500)
   fr:SetFrameStrata("HIGH")
   fr:SetToplevel(true)
   fr:SetMovable(true)
@@ -282,6 +315,16 @@ local function build()
     local hl = h:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
     hl:SetColorTexture(1, 1, 1, 0.06)
+    if col[5] then
+      h:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(col[2], 1, 1, 1)
+        GameTooltip:AddLine(col[5], 1, 0.82, 0, true)
+        GameTooltip:AddLine(L["Only flips that earn at least 10c and 5% per item. Click to sort, biggest profit first."], 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+      end)
+      h:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
     h:SetScript("OnClick", function(self)
       if state.sort == self.key then state.dir = -state.dir
       else state.sort, state.dir = self.key, M.SORT_FIRST_DIR[self.key] end
@@ -334,6 +377,8 @@ local function build()
     b.min = cell(COLS[3][3], COLS[3][4], "RIGHT")
     b.qty = cell(COLS[4][3], COLS[4][4], "RIGHT")
     b.sold = cell(COLS[5][3], COLS[5][4], "RIGHT")
+    b.vendor = cell(COLS[6][3], COLS[6][4], "RIGHT")
+    b.de = cell(COLS[7][3], COLS[7][4], "RIGHT")
     b:SetScript("OnClick", function(self, button)
       local id = self.itemID
       if not id then return end
@@ -449,6 +494,7 @@ local function build()
   fr.status:SetJustifyH("LEFT")
 
   fr:SetScript("OnShow", function()
+    for k in pairs(flipCache) do flipCache[k] = nil end
     ns.Safe("prices", refresh)
     if LOCALIZED then ns.Safe("prices", loadNames) end
   end)
