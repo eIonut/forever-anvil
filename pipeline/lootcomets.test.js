@@ -18,7 +18,7 @@ function runLua(body) {
   lua.lua_pushstring(L, to_luastring(LOGIC));
   lua.lua_setglobal(L, to_luastring("LOGIC_SRC"));
   const code = `local ns = {}; assert(load(LOGIC_SRC, "=Logic.lua"))("LootComets", ns); local C = ns.Logic
-local function it(bag, slot, id, count) return { bag = bag, slot = slot, id = id, count = count } end
+local function it(bag, slot, id, count, max) return { bag = bag, slot = slot, id = id, count = count, max = max } end
 local function gains(old, now)
   local out = {}
   for _, g in ipairs(C.Gains(C.Snapshot(old), C.Snapshot(now))) do
@@ -110,11 +110,55 @@ test("flight time grows with distance, shrinks with speed, and is capped", () =>
   assert.equal(out, "true true 1.05");
 });
 
-test("grey items fly only when grey is on", () => {
+test("comets for: items below the chosen quality don't fly, quest items always do while quest comets are on", () => {
   assert.equal(
-    runLua(`return tostring(C.Flies(0, { grey = true })) .. tostring(C.Flies(0, { grey = false })) .. tostring(C.Flies(4, { grey = false })) .. tostring(C.Flies(nil, {}))`),
-    "truefalsetruetrue",
+    runLua(`
+      local function f(q, min, quest, questOn) return C.Flies(q, { minQuality = min, quest = questOn }, quest) and "y" or "n" end
+      return table.concat({
+        f(0, 0), f(0, 1), f(1, 1), f(1, 2), f(2, 2), f(4, 3), f(nil, 1), f(nil, 2), f(1),
+        f(1, 3, true, true), f(1, 3, true, false), f(0, 1, false, true),
+      })`),
+    "ynynyyyny" + "yn" + "n",
   );
+});
+
+test("old settings: grey items off becomes comets for white and up; grey on (or never set) stays all", () => {
+  assert.equal(
+    runLua(`
+      local a, b, c, d = { grey = false }, { grey = true }, {}, { grey = false, minQuality = 2 }
+      C.Migrate(a); C.Migrate(b); C.Migrate(c); C.Migrate(d)
+      return tostring(a.minQuality) .. " " .. tostring(b.minQuality) .. " " .. tostring(c.minQuality) .. " " .. tostring(d.minQuality) .. " " .. tostring(a.grey)`),
+    "1 nil nil 2 nil",
+  );
+});
+
+test("a second copy of an item that can't stack is new, in its own slot", () => {
+  // one sword (max stack 1) in 0:1, another looted into 0:4: a full comet into 0:4, not "+1" on a stack
+  assert.equal(runLua(`return gains({ it(0, 1, 100, 1, 1) }, { it(0, 1, 100, 1, 1), it(0, 4, 100, 1, 1) })`), "100+1@0:4 new");
+  // two identical rings at once: one comet each
+  assert.equal(runLua(`return gains({ it(0, 1, 100, 1, 1) }, { it(0, 1, 100, 1, 1), it(0, 4, 100, 1, 1), it(1, 2, 100, 1, 1) })`),
+    "100+1@0:4 new, 100+1@1:2 new");
+  // moving one copy around while nothing was looted is still nothing
+  assert.equal(runLua(`return gains({ it(0, 1, 100, 1, 1), it(0, 2, 100, 1, 1) }, { it(0, 1, 100, 1, 1), it(3, 9, 100, 1, 1) })`), "");
+  // stack size unknown: as before
+  assert.equal(runLua(`return gains({ it(0, 1, 100, 1) }, { it(0, 1, 100, 1), it(0, 4, 100, 1) })`), "100+1@0:4");
+});
+
+test("selling: what left the bags, from the slot it was in", () => {
+  const out = runLua(`
+    local function show(list)
+      local t = {}
+      for _, l in ipairs(list) do t[#t + 1] = l.id .. "-" .. l.lost .. "@" .. l.bag .. ":" .. l.slot end
+      return table.concat(t, ", ")
+    end
+    local old = C.Snapshot({ it(0, 1, 100, 5), it(0, 2, 200, 1, 1), it(0, 3, 200, 1, 1), it(1, 1, 300, 20) })
+    return table.concat({
+      show(C.Losses(old, C.Snapshot({ it(0, 1, 100, 5), it(0, 3, 200, 1, 1), it(1, 1, 300, 20) }))),   -- one of two swords
+      show(C.Losses(old, C.Snapshot({ it(0, 1, 100, 5), it(1, 1, 300, 20) }))),                        -- both swords
+      show(C.Losses(old, C.Snapshot({ it(0, 1, 100, 5), it(0, 2, 200, 1, 1), it(0, 3, 200, 1, 1), it(1, 1, 300, 12) }))), -- part of a stack
+      show(C.Losses(old, C.Snapshot({ it(2, 5, 100, 5), it(0, 2, 200, 1, 1), it(0, 3, 200, 1, 1), it(1, 1, 300, 20) }))), -- a move
+    }, " | ")`);
+  assert.equal(out, "200-1@0:2 | 200-1@0:2, 200-1@0:3 | 300-8@1:1 | ");
 });
 
 test("rainbow colours: red, green and blue at their hues, and the hue wraps around", () => {
@@ -194,6 +238,7 @@ local function frame(o)
 end
 unpack = unpack or table.unpack
 UIParent = frame({ x = 1000, y = 500 }); UIParent.GetWidth = function() return 2000 end
+UIParent.GetHeight = function() return 1000 end
 GetTime = function() return 0 end
 local ns = {}
 assert(load(TARGETS_SRC, "=Targets.lua"))("LootComets", ns)
@@ -275,6 +320,23 @@ test("coin comets: more coins for more money, every kind in the amount gets one,
 test("money text leaves out zero parts", () => {
   const out = runLua(`return table.concat({ C.MoneyText(123456), C.MoneyText(10005), C.MoneyText(250), C.MoneyText(0), C.MoneyText(1500000) }, " | ")`);
   assert.equal(out, "12g 34s 56c | 1g 5c | 2s 50c | 0c | 150g");
+});
+
+test("a won roll flies from its roll window (once), and sold items fly to the merchant's portrait", () => {
+  const out = runTargets(`
+    C_Timer = { After = function() end }
+    GetLootRollItemLink = function(rollID) return rollID == 7 and "|cffa335ee|Hitem:19019::|h[Thunderfury]|h|r" or nil end
+    GroupLootFrame2 = frame({ x = 900, y = 600 }); GroupLootFrame2.rollID = 7
+    ns.OnLootRoll(7)
+    local x, y, from = ns.Launch(19019)
+    local _, _, again = ns.Launch(19019)
+    local before = select(3, ns.SellTarget())
+    MerchantFrame = frame({ x = 300, y = 700 })
+    MerchantFramePortrait = frame({ x = 120, y = 860 })
+    local sx, sy, to = ns.SellTarget()
+    local function at(a, b) return math.floor(a) .. "," .. math.floor(b) end
+    return from .. "@" .. at(x, y) .. " | " .. again .. " | " .. before .. " | " .. to .. "@" .. at(sx, sy)`);
+  assert.equal(out, "roll window@900,600 | character | merchant spot | merchant portrait@120,860");
 });
 
 test("coins land on the money in ElvUI's bag window (text with no scale of its own), else the corner", () => {

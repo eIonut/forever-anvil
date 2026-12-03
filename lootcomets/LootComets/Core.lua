@@ -5,7 +5,10 @@ local Logic = ns.Logic
 
 ns.DEFAULTS = {
   enabled = true,
-  grey = true,   -- comets for grey (poor) items too
+  minQuality = 0, -- comets for: 0 all, 1 white and up, 2 green and up, 3 blue and up (below it the slot just flashes)
+  quest = true,   -- quest items fly in quest gold with a "!", whatever "comets for" says
+  selling = true, -- items you sell fly out of your bags into the merchant, and the coins fly back
+  full = true,    -- when your bags are full, the item bounces off your backpack
   stacks = true, -- small comets for more of an item you already carry (off: just the slot flash and "+3")
   counts = true, -- "+3" over the slot when a stack grows
   sound = true,  -- a sound when an epic or better item lands
@@ -56,6 +59,19 @@ local function slotInfo(bag, slot)
   end
 end
 
+-- an item's max stack size (1: it can't stack), remembered once the game knows it
+local maxStacks = {}
+local function maxStack(id)
+  local m = maxStacks[id]
+  if m then return m end
+  if C_Item and C_Item.GetItemMaxStackSizeByID then m = C_Item.GetItemMaxStackSizeByID(id) end
+  if not m then
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if info then m = select(8, info(id)) end
+  end
+  if type(m) == "number" and m > 0 then maxStacks[id] = m return m end
+end
+
 local function readBags()
   local numSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
   local items = {}
@@ -64,11 +80,30 @@ local function readBags()
       local id, count, icon, quality, link = slotInfo(bag, slot)
       if id then
         if quality == nil and C_Item and C_Item.GetItemQualityByID then quality = C_Item.GetItemQualityByID(id) end
-        items[#items + 1] = { bag = bag, slot = slot, id = id, count = count or 1, icon = icon, quality = quality, link = link }
+        items[#items + 1] = { bag = bag, slot = slot, id = id, count = count or 1, icon = icon, quality = quality, link = link,
+          max = maxStack(id) }
       end
     end
   end
   return Logic.Snapshot(items)
+end
+
+-- a quest item, or an item that starts a quest (the game's quest info for the slot, else the item's class)
+function ns.IsQuestItem(bag, slot, id)
+  local C = C_Container
+  if C and C.GetContainerItemQuestInfo then
+    local ok, info = pcall(C.GetContainerItemQuestInfo, bag, slot)
+    if ok and type(info) == "table" and (info.isQuestItem or info.questID) then return true end
+  elseif GetContainerItemQuestInfo then
+    local ok, isQuest, questID = pcall(GetContainerItemQuestInfo, bag, slot)
+    if ok and (isQuest or questID) then return true end
+  end
+  local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+  if instant and id then
+    local ok, _, _, _, _, _, classID = pcall(instant, id)
+    if ok and classID == 12 then return true end -- the Quest item class
+  end
+  return false
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -92,27 +127,56 @@ end
 local FAN = { 0, 1, -1, 2, -2 }
 
 local function launch(gains, now)
-  local n = 0
+  local n, flown = 0, 0
   for _, g in ipairs(gains) do
     local s = now.slots[g.bag .. ":" .. g.slot]
-    if s and n < 20 and Logic.Flies(s.quality, ns.db) then
+    if s and n < 20 then
       n = n + 1
-      local x0, y0, from = ns.Launch(g.id)
+      local quest = ns.db.quest and ns.IsQuestItem(g.bag, g.slot, g.id) or false
       local x1, y1, w, to = ns.Landing(g.bag, g.slot)
-      local spread = FAN[(n - 1) % 5 + 1] -- a handful from one corpse fan out a little
-      local o = {
-        icon = s.icon, quality = s.quality, count = g.gained, small = not g.new,
-        x0 = x0 + spread * 12, y0 = y0 + spread * 4, x1 = x1, y1 = y1, w = w,
-        delay = (n - 1) * 0.09, side = spread / 2,
-      }
-      if g.new or ns.db.stacks then
-        ns.Fire(o)
+      if not Logic.Flies(s.quality, ns.db, quest) then
+        -- below "comets for": the slot only flashes
+        ns.Land({ x1 = x1, y1 = y1, w = w, quality = s.quality, count = g.gained, flashOnly = true })
       else
-        ns.Land(o) -- more of something you carry, small comets off: just the slot's flash and "+3"
+        flown = flown + 1
+        local x0, y0, from = ns.Launch(g.id)
+        local spread = FAN[(flown - 1) % 5 + 1] -- a handful from one corpse fan out a little
+        local o = {
+          icon = s.icon, quality = s.quality, count = g.gained, small = not g.new, quest = quest,
+          x0 = x0 + spread * 12, y0 = y0 + spread * 4, x1 = x1, y1 = y1, w = w,
+          delay = (flown - 1) * 0.09, side = spread / 2,
+        }
+        if g.new or ns.db.stacks then
+          ns.Fire(o)
+        else
+          ns.Land(o) -- more of something you carry, small comets off: just the slot's flash and "+3"
+        end
+        ns.lastFlight = { link = s.link, from = from, to = to }
       end
-      ns.lastFlight = { link = s.link, from = from, to = to }
     end
   end
+end
+
+-- items you sold fly out of the slot they were in, into the merchant (the coins fly back in moneyChanged)
+local function launchSales(losses, old)
+  local x1, y1 = ns.SellTarget()
+  for n, l in ipairs(losses) do
+    local s = old.slots[l.bag .. ":" .. l.slot]
+    if s and n <= 20 then
+      local x0, y0 = ns.Landing(l.bag, l.slot)
+      local spread = FAN[(n - 1) % 5 + 1]
+      ns.Fire({
+        icon = s.icon, quality = s.quality, count = l.lost, sold = true,
+        x0 = x0, y0 = y0, x1 = x1 + spread * 10, y1 = y1 + spread * 4, w = 36,
+        delay = (n - 1) * 0.07, side = spread / 2,
+      })
+    end
+  end
+end
+
+local atMerchant = false -- MERCHANT_SHOW until MERCHANT_CLOSED
+local function merchantOpen()
+  return atMerchant or ns.OnScreen(MerchantFrame)
 end
 
 -- the item on your cursor, and until when it counts as "just dropped" (a second after you let go)
@@ -176,6 +240,12 @@ local function moneyChanged()
   lastMoney = now
   if gained <= 0 or not (ready and ns.db.enabled and ns.db.coins) or quiet() then return end
   if moneyHeld or GetTime() < moneyHeldUntil then return end
+  if merchantOpen() and ns.db.selling then
+    -- a sale: the coins come back out of the merchant once the item has flown in
+    local x0, y0 = ns.SellTarget()
+    ns.CoinShower(gained, x0, y0, 0.5)
+    return
+  end
   local x0, y0 = ns.Launch("money")
   ns.CoinShower(gained, x0, y0)
 end
@@ -187,8 +257,42 @@ local function check()
     local gains = Logic.Gains(last, now)
     if held and GetTime() < heldUntil then gains = Logic.WithoutHeld(gains, held) end
     if #gains > 0 then launch(gains, now) end
+    if ns.db.selling and merchantOpen() then
+      -- an item dragged onto the merchant is sold once you let go; one still on the cursor is only picked up
+      local losses = Logic.Losses(last, now)
+      if held and heldUntil == math.huge then losses = Logic.WithoutHeld(losses, held) end
+      if #losses > 0 then launchSales(losses, last) end
+    end
   end
   last = now
+end
+
+---------------------------------------------------------------------------------------------------
+-- bags full: the item that didn't fit flies at your backpack and bounces off
+
+local FULL_ICON = "Interface\\Icons\\INV_Misc_Bag_08"
+local lastFull = 0
+
+function ns.BagsFull(label, id, icon, quality)
+  local x0, y0 = ns.Launch(id)
+  local x1, y1 = ns.Landing(0, nil)
+  ns.Fire({ icon = icon or FULL_ICON, quality = quality or 1, bounce = true, label = label,
+    x0 = x0, y0 = y0, x1 = x1, y1 = y1, w = 36, side = 0 })
+end
+
+local function uiError(...)
+  if not (ready and ns.db.enabled and ns.db.full) or GetTime() - lastFull < 1.5 then return end
+  local label
+  for i = 1, select("#", ...) do
+    local msg = select(i, ...)
+    if type(msg) == "string" then
+      if msg == ERR_INV_FULL then label = "Bags full"
+      elseif msg == ERR_ITEM_MAX_COUNT then label = "Can't carry more" end
+    end
+  end
+  if not label then return end
+  lastFull = GetTime()
+  ns.BagsFull(label, ns.LootLeft())
 end
 
 -- BAG_UPDATE_DELAYED, checked a frame later so a gear swap's PLAYER_EQUIPMENT_CHANGED is seen first
@@ -208,6 +312,7 @@ end
 -- /comets test: one comet per quality from the middle of the screen, into real items' slots where it can
 
 local EMPTY_BAGS_ICON = "Interface\\Icons\\INV_Misc_Gem_Amethyst_02" -- only when there's nothing in the bags
+local TEST_QUEST_ICON = "Interface\\Icons\\INV_Misc_Note_01"      -- a test quest comet when you carry no quest item
 
 function ns.Test()
   local items = {}
@@ -217,12 +322,39 @@ function ns.Test()
     local s = pick.item
     local x1, y1, w = ns.Landing(s and s.bag or 0, s and s.slot or 1)
     local spread = n - 3
-    ns.Fire({
+    local o = {
       icon = s and s.icon or EMPTY_BAGS_ICON, quality = pick.quality, count = 1,
       x0 = x0 + spread * 30, y0 = y0, x1 = x1, y1 = y1, w = w, delay = (n - 1) * 0.18, side = spread / 2,
-    })
+    }
+    if Logic.Flies(pick.quality, ns.db) then
+      ns.Fire(o)
+    else -- below "comets for": its slot just flashes, when the comet would have landed
+      C_Timer.After(o.delay + 0.6, function() o.flashOnly = true; ns.Land(o) end)
+    end
   end
   if ns.db.coins then ns.CoinShower(123456, x0, y0 - 20, 1.0) end -- and a shower of 12g 34s 56c
+  if ns.db.quest then -- and a quest item: one you carry if you have one
+    local q
+    for _, s in pairs(readBags().slots) do
+      if ns.IsQuestItem(s.bag, s.slot, s.id) then q = s break end
+    end
+    local x1, y1, w = ns.Landing(q and q.bag or 0, q and q.slot or 1)
+    ns.Fire({ icon = q and q.icon or TEST_QUEST_ICON, quality = 1, count = 1, quest = true,
+      x0 = x0 + 90, y0 = y0 + 40, x1 = x1, y1 = y1, w = w, delay = 1.3, side = 0.5 })
+  end
+end
+
+-- /comets test sell: an item from your bags flies to the merchant (or where the merchant window would be)
+function ns.TestSell()
+  local s
+  for _, it in pairs(readBags().slots) do
+    if not s or (it.bag < s.bag or (it.bag == s.bag and it.slot < s.slot)) then s = it end
+  end
+  local x0, y0 = ns.Landing(s and s.bag or 0, s and s.slot or 1)
+  local x1, y1 = ns.SellTarget()
+  ns.Fire({ icon = s and s.icon or EMPTY_BAGS_ICON, quality = s and s.quality or 1, count = 1, sold = true,
+    x0 = x0, y0 = y0, x1 = x1, y1 = y1, w = 36, side = 0 })
+  if ns.db.coins then ns.CoinShower(4321, x1, y1, 0.5) end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -234,14 +366,16 @@ local function listen(event)
 end
 for _, e in ipairs({ "ADDON_LOADED", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "LOOT_OPENED", "LOOT_CLOSED",
   "PLAYER_EQUIPMENT_CHANGED", "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "GUILDBANKFRAME_OPENED", "GUILDBANKFRAME_CLOSED",
-  "BAG_CONTAINER_UPDATE", "CURSOR_CHANGED", "CURSOR_UPDATE", "PLAYER_MONEY" }) do
+  "BAG_CONTAINER_UPDATE", "CURSOR_CHANGED", "CURSOR_UPDATE", "PLAYER_MONEY", "MERCHANT_SHOW", "MERCHANT_CLOSED",
+  "UI_ERROR_MESSAGE", "START_LOOT_ROLL" }) do
   listen(e)
 end
 
-f:SetScript("OnEvent", function(_, event, arg1)
+f:SetScript("OnEvent", function(_, event, arg1, ...)
   if event == "ADDON_LOADED" then
     if arg1 ~= addonName then return end
     LootCometsDB = LootCometsDB or {}
+    Logic.Migrate(LootCometsDB)
     copyDefaults(LootCometsDB, ns.DEFAULTS)
     ns.db = LootCometsDB
     if ns.InitOptions then pcall(ns.InitOptions) end
@@ -266,6 +400,15 @@ f:SetScript("OnEvent", function(_, event, arg1)
     pcall(ns.OnLootOpened)
   elseif event == "LOOT_CLOSED" then
     pcall(ns.OnLootClosed)
+  elseif event == "MERCHANT_SHOW" then
+    atMerchant = true
+  elseif event == "MERCHANT_CLOSED" then
+    atMerchant = false
+  elseif event == "UI_ERROR_MESSAGE" then
+    local ok, err = pcall(uiError, arg1, ...)
+    if not ok then ns.Print("error (please report it): " .. tostring(err)) end
+  elseif event == "START_LOOT_ROLL" then
+    pcall(ns.OnLootRoll, arg1)
   elseif event == "BANKFRAME_OPENED" or event == "GUILDBANKFRAME_OPENED" then
     atBank = true
   else -- gear swaps, the bank closing, a bag swapped: the next change is moving things, not loot
@@ -281,7 +424,12 @@ SLASH_LOOTCOMETS1 = "/comets"
 SLASH_LOOTCOMETS2 = "/lootcomets"
 SlashCmdList.LOOTCOMETS = function(msg)
   local cmd = (msg or ""):lower():match("^%s*(%S*)")
-  if cmd == "test" then
+  local what = (msg or ""):lower():match("^%s*%S+%s+(%S+)")
+  if cmd == "test" and what == "full" then
+    ns.BagsFull("Bags full")
+  elseif cmd == "test" and what == "sell" then
+    ns.TestSell()
+  elseif cmd == "test" then
     ns.Test()
   elseif cmd == "on" or cmd == "off" then
     ns.db.enabled = cmd == "on"
@@ -299,6 +447,8 @@ SlashCmdList.LOOTCOMETS = function(msg)
       (C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata)(addonName, "Version") or "?",
       ns.db.enabled and "on" or "off", ns.Flying()))
     ns.Print(fl and ("last: %s from %s to %s"):format(fl.link or "?", fl.from, fl.to) or "no comets yet.")
+    local r = ns.lastRoll
+    ns.Print(r and ("last roll: %s, %s"):format(r.link or "?", r.found) or "no rolls seen yet.")
     local x, y, _, to = ns.Landing(0, 1)
     ns.Print(("backpack slot 1 lands on: %s (%d, %d)"):format(to, x, y))
     if _G.ElvUI_ContainerFrame then ns.Print("ElvUI bags: " .. ns.ElvUIReport(0, 1)) end
@@ -307,6 +457,6 @@ SlashCmdList.LOOTCOMETS = function(msg)
   elseif cmd == "" or cmd == "options" then
     if ns.OpenOptions then ns.OpenOptions() end
   else
-    ns.Print("/comets: settings, /comets menu, /comets test: a comet of each quality, /comets on | off, /comets minimap, /comets debug")
+    ns.Print("/comets: settings, /comets menu, /comets test: a comet of each quality (/comets test sell, /comets test full), /comets on | off, /comets minimap, /comets debug")
   end
 end

@@ -1,3 +1,14 @@
+## 1.2
+
+- **Raid-ready:** an item you win on a roll now flies out of the roll window where you clicked Need or Greed, instead of from the middle of the screen. Works with the game's roll windows and ElvUI's.
+- **A second copy is a real comet:** looting another copy of something you already carry that doesn't stack (a sword, a ring, a raid token) gets its own full comet into its own slot, with sparkles, and for epics the sound and screen glow. It used to arrive as a small "+1".
+- **Comets for:** choose which items fly: all, white and up, green and up, or blue and up. Items below that just flash their slot. This replaces the "Grey items too" switch (if you had greys off, you get "White+").
+- **Quest items in gold:** quest items, and items that start a quest, fly in quest gold with a "!", whatever "Comets for" says.
+- **Selling to vendors:** items you sell fly out of your bags into the merchant, and the coins fly back into your money. `/comets test sell` shows it.
+- **Bags full:** when an item doesn't fit, it flies at your backpack, bounces off with a red flash and "Bags full". `/comets test full` shows it.
+- All three new effects can be switched off in the settings and the minimap menu.
+- The settings page no longer comes up empty the first time you open it, and has a Discord link for questions and ideas.
+
 ## 1.1
 
 - **Coin comets**: gold, silver and copper you loot or earn (vendors, quests, mail) fly into the money shown in your bags as little coins, with how much you got, like "+1g 20s". More money, more coins. Works with the game's bags, Bagnon, ElvUI and Baganator; turn it off under "Coin comets" in the settings or the minimap menu. `/comets test` shows a shower too.

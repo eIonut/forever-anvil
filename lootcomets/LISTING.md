@@ -41,6 +41,10 @@ No data, no setup: install it and loot something.
 - **Landings:** a flash and a ring on the slot; sparkles for green, blue and purple; a sound and a screen glow for epics.
 - **Stacks:** more of something you already carry gets a small, quick comet and a "+3" over the slot.
 - **Coins:** gold, silver and copper you loot or earn fly into the money shown in your bags, with how much you got.
+- **Raid loot:** items you win on a roll fly out of the roll window, and every copy of a raid drop gets its full moment.
+- **Quest items:** fly in quest gold with a "!".
+- **Selling:** items you sell fly into the merchant, and the coins fly back.
+- **Bags full:** the item that didn't fit bounces off your backpack.
 - **Not just loot:** items from vendors, quests, mail, trades and crafting fly out of the window they came from.
 - **Quiet when it should be:** moving items around your bags, swapping gear and using the bank never launch comets.
 
@@ -53,14 +57,15 @@ Esc → Options → AddOns → Loot Comets, or type `/comets`. Every change laun
 - **Colour:** the item's quality, a colour you pick, or rainbow
 - **Arc:** flat, normal or a high loop
 - **Landing:** subtle, normal or big; sparkles and the epic screen glow can be turned off
-- **Speed and size** sliders, grey items on or off, stack comets, counts, coin comets and sound
+- **Comets for:** all items, or only white, green or blue and up (the rest just flash their slot)
+- **Speed and size** sliders, stack comets, counts, coin comets, quest items, selling, the bags-full bounce and sound
 
 ## Commands
 
 - Minimap button: click for a quick menu (test comets, change the look in one click, switches), right-click for all settings, drag to move
 - `/comets`: settings
 - `/comets menu`: the quick menu; `/comets minimap` brings the button back
-- `/comets test`: one comet of each quality
+- `/comets test`: one comet of each quality; `/comets test sell` and `/comets test full` show selling and the bags-full bounce
 - `/comets on` / `/comets off`
 - `/comets debug`: where the last comet started and landed (for bug reports)
 

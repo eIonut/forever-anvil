@@ -119,6 +119,7 @@ end
 
 -- rows that pick the next option on each click: setting, label, icon
 local LOOKS = {
+  { "minQuality", "Comets for", "Interface\\Icons\\INV_Misc_Spyglass_02" },
   { "shape", "Comet", "Interface\\Icons\\Spell_Arcane_Starfire" },
   { "trail", "Trail", "Interface\\Icons\\Spell_Nature_StarFall" },
   { "color", "Colour", "Interface\\Icons\\INV_Misc_Gem_Amethyst_02" },
@@ -126,11 +127,13 @@ local LOOKS = {
 }
 local TOGGLES = {
   { "Comets on", "enabled" },
-  { "Grey items too", "grey" },
   { "Sparkles on landing", "sparkles" },
   { "Screen glow for epics", "epicGlow" },
   { "Sound for epic items", "sound" },
   { "Coin comets", "coins" },
+  { "Quest items in gold", "quest" },
+  { "Selling to vendors", "selling" },
+  { "Bounce when bags are full", "full" },
 }
 
 local function buildMenu()

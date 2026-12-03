@@ -6,13 +6,15 @@ local Logic = ns.Logic
 
 local SWITCHES = {
   { "enabled", "Comets on", "Items you get fly into the bag slot they land in." },
-  { "grey", "Grey items too", "Comets for poor-quality (grey) items, the vendor trash." },
   { "stacks", "Small comets for stacks", "A smaller, quicker comet when you get more of something you already carry. Off: just the slot's flash." },
   { "counts", "Show +3 on stacks", "How many you got, rising off the slot, when a stack grows." },
   { "sparkles", "Sparkles on landing", "Green, blue and purple items burst into sparkles when they land." },
   { "epicGlow", "Screen glow for epics", "The edges of the screen glow in the item's colour when an epic or better item lands." },
   { "sound", "Sound for epic items", "A sound when an epic or better item lands." },
   { "coins", "Coin comets", "Gold, silver and copper you loot or earn fly into the money shown in your bags, with how much you got." },
+  { "quest", "Quest items in gold", "Quest items, and items that start a quest, fly in quest gold with a \"!\", even below \"Comets for\"." },
+  { "selling", "Selling to vendors", "Items you sell fly out of your bags into the merchant, and the coins fly back. /comets test sell shows it." },
+  { "full", "Bounce when bags are full", "When your bags are full, the item that didn't fit flies at your backpack and bounces off it. /comets test full shows it." },
   { "minimapButton", "Minimap button", "Click: a menu to change the look and switch things on and off. Right-click: these settings. Drag: move it. /comets minimap brings it back." },
 }
 local SLIDERS = {
@@ -21,6 +23,7 @@ local SLIDERS = {
 }
 -- setting, title, { { button text, value }, … }
 local CHOICES = {
+  { "minQuality", "Comets for", { { "All", 0 }, { "White+", 1 }, { "Green+", 2 }, { "Blue+", 3 } } },
   { "shape", "Comet", { { "Round", "round" }, { "Square", "square" }, { "Orb", "orb" } } },
   { "trail", "Trail", { { "Dots", "dots" }, { "Streak", "streak" }, { "Dust", "dust" }, { "None", "none" } } },
   { "color", "Colour", { { "Quality", "quality" }, { "My colour", "custom" }, { "Rainbow", "rainbow" } } },
@@ -30,6 +33,7 @@ local CHOICES = {
 ns.CHOICES = CHOICES -- the minimap menu cycles through these too
 
 local COL_X = { 16, 320 }
+local SWITCH_GAP = 24 -- between switches, tight enough for the page to fit
 local panel, category
 
 local function header(text, x, y)
@@ -196,7 +200,7 @@ local function build()
     end)
     cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
     refreshers[#refreshers + 1] = function() cb:SetChecked(ns.db[c[1]]) end
-    y = y - 26
+    y = y - SWITCH_GAP
   end
   y = y - 14
   header("Speed and size", x, y)
@@ -263,7 +267,7 @@ local function build()
   end
 
   -- under both columns
-  y = math.min(y, -62 - 24 - #SWITCHES * 26 - 14 - 26 - #SLIDERS * 58) - 8
+  y = math.min(y, -62 - 24 - #SWITCHES * SWITCH_GAP - 14 - 26 - #SLIDERS * 58) - 8
   header("Try it", COL_X[1], y)
   local test = CreateFrame("Button", nil, panel, "UIPanelButtonTemplate")
   test:SetSize(150, 22)

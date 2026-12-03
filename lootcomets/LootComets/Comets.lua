@@ -8,6 +8,8 @@ local GLOW, RING, STAR, EDGE = MEDIA .. "Glow", MEDIA .. "Ring", MEDIA .. "Star"
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local ROUND_MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
+local QUEST_MARK = "Interface\\GossipFrame\\AvailableQuestIcon" -- the yellow "!"
+local QUEST_GOLD = { 1, 0.82, 0.1 }
 local MAX_COMETS = 14     -- more at once than this and the extra items only flash their slot
 local MAX_EFFECTS = 700   -- the dust trail stops adding specks past this many things on screen
 
@@ -69,6 +71,7 @@ local function getIcon(round)
     end
   end
   it.tex:SetAlpha(1)
+  it.tex:SetVertexColor(1, 1, 1)
   it.tex:Show()
   return it
 end
@@ -240,14 +243,30 @@ end
 ---------------------------------------------------------------------------------------------------
 -- landing: the slot flashes, a ring goes out, and better items sparkle; how much depends on the landing setting
 
--- o: x1, y1 (where), w (width of what it lands on), quality, count, small, r, g, b (the comet's colour)
+-- o: x1, y1 (where), w (width of what it lands on), quality, count, small, r, g, b (the comet's colour);
+-- flashOnly (an item below "comets for": a soft flash), sold (into the merchant: a flash and a ring),
+-- quest (a quest item: gold sparkles and count)
 function ns.Land(o)
   local db = ns.db
   local r, g, b = o.r, o.g, o.b
-  if not r then r, g, b = ns.ColorFor(o.quality) end
+  if not r then
+    if o.quest then r, g, b = QUEST_GOLD[1], QUEST_GOLD[2], QUEST_GOLD[3] else r, g, b = ns.ColorFor(o.quality) end
+  end
   local q = o.quality or 1
   local w = o.w or 36
   local x, y = o.x1, o.y1
+
+  if o.flashOnly or o.sold then
+    particle({ file = GLOW, x = x, y = y, life = 0.4, size0 = w * 1.8, size1 = w * 2.2,
+      alpha0 = o.sold and 0.9 or 0.6, alpha1 = 0, r = r, g = g, b = b })
+    if o.sold then
+      particle({ file = RING, x = x, y = y, life = 0.35, size0 = w * 0.6, size1 = w * 1.8,
+        alpha0 = 0.8, alpha1 = 0, r = r, g = g, b = b, sub = 1 })
+    elseif db.counts and o.count and o.count > 1 then
+      countText(x, y, "+" .. o.count, r, g, b)
+    end
+    return
+  end
   local mode = db.landing or "normal"
   local k = (mode == "big" and 1.35) or (mode == "subtle" and 0.75) or 1
   local strong = (o.small and 0.6 or 1) * (mode == "subtle" and 0.65 or 1)
@@ -265,10 +284,11 @@ function ns.Land(o)
 
   if db.sparkles and not o.small and mode ~= "subtle" then
     local n = (q >= 4 and 12) or (q == 3 and 7) or (q == 2 and 4) or 0
+    if o.quest and n < 5 then n = 5 end -- quest items get a little gold burst
     if mode == "big" then n = math.floor(n * 1.6) + 3 end
     for i = 1, n do
       local sr, sg, sb = r, g, b
-      if db.color == "rainbow" then sr, sg, sb = Logic.HSV(i / n, 0.7, 1) end
+      if db.color == "rainbow" and not o.quest then sr, sg, sb = Logic.HSV(i / n, 0.7, 1) end
       local angle = (i / n) * math.pi * 2 + math.random() * 0.5
       local speed = (90 + math.random() * 120) * k
       particle({ file = STAR, x = x, y = y, vx = math.cos(angle) * speed, vy = math.sin(angle) * speed,
@@ -294,6 +314,33 @@ function ns.Land(o)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- bags full: a red flash on the backpack, and the item bounces back off it, falls and fades
+
+local function bounceOff(o, x, y, size)
+  local r, g, b = 1, 0.25, 0.2
+  particle({ file = GLOW, x = x, y = y, life = 0.45, size0 = 70, size1 = 95, alpha0 = 0.9, alpha1 = 0, r = r, g = g, b = b })
+  particle({ file = RING, x = x, y = y, life = 0.4, size0 = 20, size1 = 90, alpha0 = 0.9, alpha1 = 0, r = r, g = g, b = b, sub = 1 })
+  local it = getIcon(true)
+  it.tex:SetTexture(o.icon or QUESTION)
+  it.tex:SetVertexColor(1, 0.65, 0.65)
+  local dir = (o.x0 < x) and -1 or 1 -- back the way it came
+  add({
+    age = 0, x = x, y = y, vx = dir * (110 + math.random() * 60), vy = 280,
+    update = function(e, dt)
+      e.age = e.age + dt
+      if e.age >= 0.9 then return false end
+      e.vy = e.vy - 950 * dt
+      e.x, e.y = e.x + e.vx * dt, e.y + e.vy * dt
+      place(it.tex, e.x, e.y, size * (1 - 0.3 * e.age))
+      it.tex:SetAlpha(e.age < 0.5 and 1 or 1 - (e.age - 0.5) / 0.4)
+      return true
+    end,
+    release = function() freeIcon(it) end,
+  })
+  if o.label then countText(x, y, o.label, 1, 0.4, 0.35, true) end
+end
+
+---------------------------------------------------------------------------------------------------
 -- the comet, flying on an arc from x0, y0 to x1, y1. Shape: a round icon in a glow, a square icon with a
 -- coloured border, or a glowing orb with no icon. A twinkle spins on top; the trail follows the trail setting.
 
@@ -301,6 +348,7 @@ end
 function ns.Fire(o)
   local db = ns.db
   if flying >= MAX_COMETS then
+    if o.bounce then return end
     add({ age = -(o.delay or 0), update = function(e, dt)
       e.age = e.age + dt
       if e.age < 0 then return true end
@@ -310,10 +358,12 @@ function ns.Fire(o)
     return
   end
 
-  local rainbow = db.color == "rainbow" and not o.color -- coins keep their own gold, silver or copper
+  -- coins keep their own gold, silver or copper, and quest items their quest gold, whatever the colour setting
+  local fixed = o.color or (o.quest and QUEST_GOLD)
+  local rainbow = db.color == "rainbow" and not fixed
   local hue0 = math.random()
   local r0, g0, b0 = ns.ColorFor(o.quality, hue0)
-  if o.color then r0, g0, b0 = o.color[1], o.color[2], o.color[3] end
+  if fixed then r0, g0, b0 = fixed[1], fixed[2], fixed[3] end
   local size = 34 * (db.size or 1) * (o.small and 0.62 or 1)
   local cx, cy = Logic.Control(o.x0, o.y0, o.x1, o.y1, o.side, db.arc)
   local dur = Logic.Duration(o.x0, o.y0, o.x1, o.y1, db.speed) * (o.small and 0.85 or 1)
@@ -339,6 +389,11 @@ function ns.Fire(o)
   halo:SetAlpha(0)
   local star = getTex(STAR, "OVERLAY", 3)
   star:SetAlpha(0)
+  local mark -- a quest item's "!", riding on the comet's shoulder
+  if o.quest then
+    mark = getTex(QUEST_MARK, "OVERLAY", 4, "BLEND")
+    mark:SetAlpha(0)
+  end
   local dots = {}
   if style then
     for i = 1, (o.small and math.ceil(style.n / 2) or style.n) do
@@ -359,11 +414,15 @@ function ns.Fire(o)
       if rainbow then r, g, b = Logic.HSV(hue, 0.75, 1) end
       if p >= 1 then
         o.r, o.g, o.b = r, g, b
-        ns.Land(o)
+        if o.bounce then bounceOff(o, x1, y1, size) else ns.Land(o) end
         return false
       end
       local x, y = Logic.Arc(Logic.Ease(p), x0, y0, cx, cy, x1, y1)
       local s = size * Logic.Scale(p)
+      if mark then
+        place(mark, x + s * 0.42, y + s * 0.42, math.max(14, s * 0.62))
+        mark:SetAlpha(1)
+      end
 
       if icon then
         place(icon.tex, x, y, border and s * 0.86 or s)
@@ -429,6 +488,7 @@ function ns.Fire(o)
       if core then freeTex(core) end
       freeTex(halo)
       freeTex(star)
+      if mark then freeTex(mark) end
       for _, dot in ipairs(dots) do freeTex(dot) end
     end,
   })
